@@ -16,7 +16,6 @@ def find_sdk():
         lib_dir = os.path.join(sdk_env, "lib")
         if os.path.exists(tokac) and os.path.isdir(lib_dir):
             return tokac, lib_dir
-    # Fallback to local build if available
     default_tokac = "/tmp/toka-sdk-rc6/bin/tokac"
     default_lib = "/tmp/toka-sdk-rc6/lib"
     if os.path.exists(default_tokac) and os.path.isdir(default_lib):
@@ -30,7 +29,7 @@ def run_cmd(cmd, cwd=None, check=True):
     return res
 
 def main():
-    log("Starting task-runner v0.1.0 qualification test suite...")
+    log("Starting task-runner v0.1.1 qualification test suite...")
     repo_root = pathlib.Path(__file__).resolve().parent.parent
     tokac_bin, sdk_lib = find_sdk()
     log(f"Using Toka compiler: {tokac_bin}")
@@ -43,7 +42,7 @@ def main():
     compile_cmd = [
         tokac_bin,
         "-I", sdk_lib,
-        "-I", str(repo_root / "src"),
+        "-I", str(repo_root),
         str(repo_root / "src" / "main.tk"),
         "-o", str(bin_path)
     ]
@@ -68,7 +67,7 @@ def main():
     assert "Usage:" in res.stdout, "Help output missing Usage header"
 
     res = run_cmd([str(bin_path), "--version"])
-    assert "task-runner 0.1.0" in res.stdout, "Version string mismatch"
+    assert "task-runner 0.1.1" in res.stdout, "Version string mismatch"
 
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "valid_multi_dag.yaml"), "--list"])
     assert "* setup" in res.stdout and "* package" in res.stdout, "--list output missing tasks"
@@ -99,19 +98,61 @@ def main():
     assert "Running task 'lint'" not in res.stdout, "Unrelated task 'lint' should not be executed"
     assert "Running task 'package'" not in res.stdout, "Downstream task 'package' should not be executed"
 
-    # Step 7: Cyclic dependency interception before child processes
-    log("Step 7: Testing pre-flight cycle detection...")
+    # Step 7: Pre-flight Global Validation (Unrelated Broken Task & Cycle with Observable Marker Absence)
+    log("Step 7: Testing pre-flight global DAG validation (unrelated broken/cycle tasks)...")
+    
+    # 7a: Unrelated broken dependency must block wanted task execution without spawning child process
+    with tempfile.TemporaryDirectory(prefix="task-runner-preflight-dep-") as tmp_dir:
+        marker_file = os.path.join(tmp_dir, "must_never_exist_dep.txt")
+        test_yaml = os.path.join(tmp_dir, "unrelated_broken.yaml")
+        with open(test_yaml, "w") as f:
+            f.write(f"""version: 1
+tasks:
+  wanted:
+    program: "/usr/bin/touch"
+    args: ["{marker_file}"]
+  broken:
+    needs: ["nonexistent_ghost_task"]
+    program: "/usr/bin/true"
+    args: []
+""")
+        res = run_cmd([str(bin_path), "-f", test_yaml, "wanted"], check=False)
+        assert res.returncode == 1, f"Expected returncode 1 for global unknown dep, got {res.returncode}"
+        assert not os.path.exists(marker_file), "CRITICAL: Child process spawned despite global unknown dependency!"
+        assert "nonexistent_ghost_task" in res.stdout or "nonexistent_ghost_task" in res.stderr
+
+    # 7b: Unrelated cycle must block wanted task execution without spawning child process
+    with tempfile.TemporaryDirectory(prefix="task-runner-preflight-cycle-") as tmp_dir:
+        marker_file = os.path.join(tmp_dir, "must_never_exist_cycle.txt")
+        test_yaml = os.path.join(tmp_dir, "unrelated_cycle.yaml")
+        with open(test_yaml, "w") as f:
+            f.write(f"""version: 1
+tasks:
+  wanted:
+    program: "/usr/bin/touch"
+    args: ["{marker_file}"]
+  hidden_a:
+    needs: ["hidden_b"]
+    program: "/usr/bin/true"
+  hidden_b:
+    needs: ["hidden_a"]
+    program: "/usr/bin/true"
+""")
+        res = run_cmd([str(bin_path), "-f", test_yaml, "wanted"], check=False)
+        assert res.returncode == 1, f"Expected returncode 1 for global cycle, got {res.returncode}"
+        assert not os.path.exists(marker_file), "CRITICAL: Child process spawned despite global cycle!"
+        assert "cyclic dependency detected" in res.stdout or "cyclic dependency detected" in res.stderr
+
+    # Step 8: Unknown dependency interception & Direct cycle fixtures
+    log("Step 8: Testing direct cycle and unknown dependency fixtures...")
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "cyclic_dag.yaml")], check=False)
-    assert res.returncode == 1, f"Expected returncode 1 for cycle, got {res.returncode}"
-    assert "cyclic dependency detected" in res.stdout or "cyclic dependency detected" in res.stderr, "Missing cycle error message"
+    assert res.returncode == 1, "Expected cycle failure"
+    assert "cyclic dependency detected" in res.stdout or "cyclic dependency detected" in res.stderr
 
-    # Step 8: Unknown dependency interception
-    log("Step 8: Testing unknown dependency interception...")
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "unknown_dep.yaml")], check=False)
-    assert res.returncode == 1, f"Expected returncode 1 for unknown dependency, got {res.returncode}"
-    assert "ghost_nonexistent_dependency" in res.stdout or "ghost_nonexistent_dependency" in res.stderr, "Missing unknown dependency name in error"
+    assert res.returncode == 1, "Expected unknown dep failure"
 
-    # Step 9: Strict Schema validation (unknown top field, unknown task field, escaping cwd)
+    # Step 9: Strict Schema validation (unknown top field, unknown task field, escaping cwd, absolute cwd, non-string env)
     log("Step 9: Testing strict YAML schema validation...")
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "unknown_top_field.yaml")], check=False)
     assert res.returncode == 1, "Expected rejection for unknown top field"
@@ -119,8 +160,20 @@ def main():
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "unknown_task_field.yaml")], check=False)
     assert res.returncode == 1, "Expected rejection for unknown task field"
 
+    # 9a: Escaping cwd
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "escaping_cwd.yaml")], check=False)
     assert res.returncode == 1, "Expected rejection for escaping cwd"
+    assert "cannot escape configuration directory" in res.stdout or "cannot escape configuration directory" in res.stderr
+
+    # 9b: Absolute cwd rejection
+    res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "absolute_cwd.yaml")], check=False)
+    assert res.returncode == 1, "Expected rejection for absolute cwd"
+    assert "must be a relative path" in res.stdout or "must be a relative path" in res.stderr
+
+    # 9c: Non-string env rejection (numbers, booleans)
+    res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "invalid_env_non_string.yaml")], check=False)
+    assert res.returncode == 1, "Expected rejection for non-string env values"
+    assert "must be a string" in res.stdout or "must be a string" in res.stderr
 
     # Step 10: Fail-Fast execution model
     log("Step 10: Testing fail-fast execution and downstream skipping...")
@@ -187,7 +240,7 @@ tasks:
         assert "ARGV[2]=$HOME" in res.stdout, "$HOME was unexpectedly expanded"
 
     # Step 13: CWD and Explicit ENV Isolation
-    log("Step 13: Testing explicit environment variables and working directory...")
+    log("Step 13: Testing explicit environment variables and lexical working directory...")
     with tempfile.TemporaryDirectory(prefix="task-runner-env-") as tmp_dir:
         sub_dir = os.path.join(tmp_dir, "sub_workspace")
         os.makedirs(sub_dir, exist_ok=True)

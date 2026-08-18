@@ -109,21 +109,15 @@ fn str_contains(haystack: str, needle: str) -> bool {
     return false
 }
 
-fn check_escaping_path(path_str: string) -> bool {
+fn check_cwd_path(path_str: string) -> Result<bool, string> {
     auto view = path_str.as_str()
-    if view == ".." {
-        return true
+    if view.starts_with("/") || view.starts_with("\\") {
+        return Result<bool, string>::Err(string::from("'cwd' must be a relative path and cannot be absolute"))
     }
-    if view.starts_with("../") {
-        return true
+    if view == ".." || view.starts_with("../") || str_contains(view, "/../") || view.ends_with("/..") {
+        return Result<bool, string>::Err(string::from("'cwd' cannot escape configuration directory ('..')"))
     }
-    if str_contains(view, "/../") {
-        return true
-    }
-    if view.ends_with("/..") {
-        return true
-    }
-    return false
+    return Result<bool, string>::Ok(true)
 }
 
 fn collect_map_keys(m: HashMap<string, JsonNode>) -> Vec<string> {
@@ -335,10 +329,12 @@ pub fn parse_config(yaml_text: string) -> Result<Config, string> {
                                 if cwd_node.is_some() {
                                     match cede cwd_node.unwrap() {
                                         auto StrNode('s) => {
-                                            if check_escaping_path('s.clone()) {
+                                            auto check_res = check_cwd_path('s.clone())
+                                            if check_res.is_err() {
                                                 auto err_msg# = string::from("task '")
                                                 err_msg#.push_str(task_name.as_str())
-                                                err_msg#.push_str("': 'cwd' cannot escape configuration directory ('..')")
+                                                err_msg#.push_str("': ")
+                                                err_msg#.push_str(check_res.unwrap_err().as_str())
                                                 return Result<Config, string>::Err(cede err_msg)
                                             }
                                             cwd = cede 's
@@ -352,7 +348,7 @@ pub fn parse_config(yaml_text: string) -> Result<Config, string> {
                                     }
                                 }
 
-                                // env (optional mapping)
+                                // env (optional string-to-string mapping)
                                 auto env_vec# = Vec<TaskEnv>::new()
                                 auto env_node = fields#.remove(string::from("env"))
                                 if env_node.is_some() {
@@ -375,18 +371,12 @@ pub fn parse_config(yaml_text: string) -> Result<Config, string> {
                                                 auto ev_node = env_map#.remove(ek.clone()).unwrap()
                                                 match cede ev_node {
                                                     auto StrNode('s) => env_vec#.push(TaskEnv::new(ek, cede 's))
-                                                    auto NumNode(n) => env_vec#.push(TaskEnv::new(ek, string::from_int(n as i32)))
-                                                    auto BoolNode(b) => {
-                                                        if b {
-                                                            env_vec#.push(TaskEnv::new(ek, string::from("true")))
-                                                        } else {
-                                                            env_vec#.push(TaskEnv::new(ek, string::from("false")))
-                                                        }
-                                                    }
                                                     _ => {
                                                         auto err_msg# = string::from("task '")
                                                         err_msg#.push_str(task_name.as_str())
-                                                        err_msg#.push_str("': env values must be scalar strings")
+                                                        err_msg#.push_str("': env '")
+                                                        err_msg#.push_str(ek.as_str())
+                                                        err_msg#.push_str("' value must be a string (numeric or boolean values must be quoted)")
                                                         return Result<Config, string>::Err(cede err_msg)
                                                     }
                                                 }

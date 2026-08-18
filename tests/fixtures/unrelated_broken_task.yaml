@@ -1,0 +1,9 @@
+version: 1
+tasks:
+  wanted:
+    program: "/usr/bin/true"
+    args: []
+  broken:
+    needs: ["nonexistent_ghost_task"]
+    program: "/usr/bin/true"
+    args: []

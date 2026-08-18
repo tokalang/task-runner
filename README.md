@@ -1,97 +1,76 @@
 # task-runner
 
-A local, deterministic DAG task orchestration CLI for the Toka ecosystem.
+An official standalone application deliverable for Toka providing local, deterministic Directed Acyclic Graph (DAG) task orchestration.
 
-`task-runner` reads a structured `task-runner.yaml` manifest, computes dependency closures, verifies acyclicity, and executes tasks sequentially in topological order with direct argument vectors.
+## Features
 
-## Installation
+- **Strict Schema Validation**: Supports declarative `task-runner.yaml` with pre-flight schema, unknown field rejection, and global cycle/dependency validation.
+- **Lexical CWD Isolation**: `cwd` is lexically relative to the configuration directory; absolute paths (`/`, `\`) and `..` escaping components are rejected.
+- **Strict Environment Mapping**: `env` requires a strict `string -> string` mapping; non-string values are rejected at parse time.
+- **Topological Determinism**: Kahn's algorithm with stable source-order tie-breaking.
+- **Fail-Fast Semantics**: Immediate halting upon the first failing task; all downstream and remaining unexecuted tasks are marked `SKIPPED`.
+- **Zero Shell Invocation**: The runner never wraps a command in `sh -c`; it forwards the configured program and literal argv directly to the OS process launcher without string expansion or metacharacter interpretation.
+- **Comprehensive CLI**: Inspect tasks (`--list`), plan DAGs (`--plan`), simulate safely (`--dry-run`), or execute targets directly.
 
-`task-runner` is an official application deliverable indexed on [pkg.tokalang.dev](https://pkg.tokalang.dev).
+## Installation & Consumption
 
-To consume it in your project, declare it in your `package.tk`:
+In your Toka project manifest (`package.tk`):
 
 ```toka
-pub const PACKAGE = (
-    name = "my_project",
-    version = "0.1.0",
-    dependencies = (
-        task_runner = "task-runner:0.1.0",
-    )
+dependencies = (
+    task_runner = "task-runner:0.1.1",
 )
 ```
 
-Run `toka fetch` to resolve and cache the archive, then build the binary with `tokac`.
-
-## Configuration (`task-runner.yaml`)
+## Configuration Specification (`task-runner.yaml`)
 
 ```yaml
 version: 1
 tasks:
-  clean:
-    program: "/bin/rm"
-    args: ["-rf", "build/"]
   lint:
     program: "/usr/bin/true"
     args: []
-  build:
-    needs: ["clean", "lint"]
-    program: "/usr/bin/env"
-    args: ["echo", "building..."]
+    needs: []
     cwd: "."
     env:
-      BUILD_ENV: "production"
+      MODE: "check"
+  test:
+    needs: ["lint"]
+    program: "/usr/bin/true"
+    args: []
 ```
 
 ### Schema Rules
 
-- Top-level mapping strictly requires `version: 1` and `tasks`.
-- Each task accepts:
-  - `program` (string, required): Non-empty executable path.
-  - `args` (list of strings, optional): Command-line arguments.
-  - `needs` (list of strings, optional): Upstream dependency task names.
-  - `cwd` (string, optional): Working directory relative to the config file (directory escaping `..` is rejected).
-  - `env` (string-to-string mapping, optional): Explicit environment variables.
-- Unknown fields, empty task names, and duplicate keys are rejected before process startup.
+1. **Top-Level**: Strictly `version: 1` and `tasks`.
+2. **Tasks**: Each task key must be non-empty. Only `program`, `args`, `needs`, `cwd`, and `env` are permitted.
+3. **`program`**: Required non-empty string.
+4. **`args`**: Optional list of strings.
+5. **`needs`**: Optional list of non-empty strings referencing valid task names.
+6. **`cwd`**: Optional string lexically relative to the configuration directory. Absolute paths (`/`, `\`) and `..` components are rejected.
+7. **`env`**: Optional string-to-string key-value mapping (numeric or boolean values must be quoted as strings).
 
 ## CLI Usage
 
-```text
-task-runner [--file <path>] [--plan | --dry-run | --list] [target_task...]
-```
-
-- `--file <path>`, `-f <path>`: Path to task configuration file (default: `task-runner.yaml`).
-- `--plan`, `-p`: Print the computed topological execution plan without launching processes.
-- `--dry-run`, `-n`: Print each planned task with its full argv and environment without executing.
-- `--list`, `-l`: List all defined tasks and their direct dependencies.
-- `--version`, `-v`: Print version number.
-- `--help`, `-h`: Print help message.
-- `[target_task...]`: Target task(s) to execute. If omitted, all tasks in the DAG are scheduled.
-
-## Execution & Fail-Fast Model
-
-1. **Dependency Resolution**: Given target tasks, computes transitive dependencies and builds the execution subgraph.
-2. **Pre-flight Validation**: Rejects cycles, unknown dependencies, and invalid schemas before spawning any child processes.
-3. **Topological Execution**: Executes tasks sequentially in stable topological order.
-4. **Fail-Fast Semantics**: If any task fails (non-zero exit code), execution immediately stops. All subsequent unstarted tasks are marked `skipped`, and `task-runner` exits with code `1`.
-
-## Security Model
-
-- **No Shell Invocation**: `task-runner` passes `program` and `args` directly to the operating system via `std/process::Command`.
-- **Literal Arguments**: Metacharacters (`;`, `&`, `|`, `$`, `\n`) are treated purely as literal string arguments and are never interpreted by a shell.
-
-## Non-Goals (v0.1.0)
-
-`task-runner` is intentionally focused:
-- No cron / daemon / background workers.
-- No network / remote tasks.
-- No concurrent task execution.
-- No automatic retries, caching, or timeout supervisors.
-- No template expansion or shell interpolation.
-
-## Qualification
-
-Run the qualification suite against the Toka RC6 SDK:
-
 ```bash
-TOKA_SDK=/path/to/extracted-rc6-sdk python3 tests/qualify.py
+# Display help and version
+task-runner --help
+task-runner --version
+
+# List tasks and dependencies
+task-runner --list
+
+# Preview topological plan without execution
+task-runner --plan
+
+# Dry-run execution simulation (zero process spawning)
+task-runner --dry-run
+
+# Run full DAG or specific target tasks
+task-runner
+task-runner test package
 ```
+
+## Security & Execution Model
+
+The runner executes tasks as direct child processes via the OS process launcher (`posix_spawnp` / `execvp`). Arguments containing characters such as `;`, `&`, `|`, `$`, or `\n` are passed verbatim to the child process as literal arguments without shell expansion.

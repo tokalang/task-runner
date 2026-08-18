@@ -1,0 +1,7 @@
+version: 1
+tasks:
+  bad_env_task:
+    program: "/usr/bin/true"
+    env:
+      PORT: 123
+      ENABLED: true

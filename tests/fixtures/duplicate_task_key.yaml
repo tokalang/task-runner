@@ -1,0 +1,8 @@
+version: 1
+tasks:
+  build:
+    program: "/usr/bin/true"
+    args: ["first_build"]
+  build:
+    program: "/usr/bin/true"
+    args: ["duplicate_build"]

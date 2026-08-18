@@ -1,0 +1,17 @@
+version: 1
+tasks:
+  valid:
+    program: "/usr/bin/true"
+    args: []
+  wanted:
+    needs: ["valid"]
+    program: "/usr/bin/true"
+    args: []
+  hidden_a:
+    needs: ["hidden_b"]
+    program: "/usr/bin/true"
+    args: []
+  hidden_b:
+    needs: ["hidden_a"]
+    program: "/usr/bin/true"
+    args: []

@@ -4,211 +4,272 @@ import std/vec::{Vec}
 import std/hashmap::{HashMap}
 import src/config::{Config, TaskSpec}
 
-fn find_task_by_name(tasks: Vec<TaskSpec>, name: string) -> Option<TaskSpec> {
+fn build_task_map(config: Config) -> HashMap<string, TaskSpec> {
+    auto m# = HashMap<string, TaskSpec>::new()
     auto i# = 0:usize
-    loop i < tasks.len() {
-        auto &t = tasks.get_ref(i)
-        if t.name.as_str() == name.as_str() {
-            return Option<TaskSpec>::Some(t.clone())
+    loop i < config.tasks.len() {
+        auto &t = config.tasks.get_ref(i)
+        m#.insert(cede t.name.clone(), cede t.clone())
+        i += 1
+    }
+    return cede m
+}
+
+// Global DAG validation: check unknown dependencies and cycles across all defined tasks
+pub fn validate_global_dag(config: Config) -> Result<bool, string> {
+    auto task_map = build_task_map(config)
+    auto total_tasks = config.tasks.len()
+
+    // 1. Verify every needs reference across ALL tasks
+    auto i# = 0:usize
+    loop i < total_tasks {
+        auto &task = config.tasks.get_ref(i)
+        auto n_iter# = task.needs.iter()
+        loop true {
+            auto next = n_iter#.next_ref()
+            if next.is_none() { break }
+            auto &dep_name = next.unwrap()
+            if !task_map.contains_key(dep_name.clone()) {
+                auto err# = string::from("task '")
+                err#.push_str(task.name.as_str())
+                err#.push_str("' requires unknown dependency '")
+                err#.push_str(dep_name.as_str())
+                err#.push_str("'")
+                return Result<bool, string>::Err(cede err)
+            }
         }
         i += 1
     }
-    return Option<TaskSpec>::None
-}
 
-fn get_task_order_index(tasks: Vec<TaskSpec>, name: string) -> usize {
-    auto i# = 0:usize
-    loop i < tasks.len() {
-        auto &t = tasks.get_ref(i)
-        if t.name.as_str() == name.as_str() {
-            return i
-        }
-        i += 1
-    }
-    return 999999:usize
-}
-
-fn collect_reachable_keys(m: HashMap<string, bool>) -> Vec<string> {
-    auto keys# = Vec<string>::new()
-    auto iter# = m.iter()
-    loop true {
-        auto next = iter#.next_ref()
-        if next.is_none() { break }
-        auto entry = next.unwrap()
-        keys#.push(cede entry.key().clone())
-    }
-    return cede keys
-}
-
-pub fn build_execution_plan(config: Config, target_names: Vec<string>) -> Result<Vec<TaskSpec>, string> {
-    // 1. Validate all declared tasks and dependencies
-    auto all_names# = HashMap<string, bool>::new()
-    auto iter# = config.tasks.iter()
-    loop true {
-        auto next = iter#.next_ref()
-        if next.is_none() { break }
-        auto &t = next.unwrap()
-        all_names#.insert(cede t.name.clone(), true)
-    }
-
-    // 2. Validate targets or default to all tasks
-    auto targets# = Vec<string>::new()
-    if target_names.len() == 0 {
-        auto all_iter# = config.tasks.iter()
-        loop true {
-            auto next = all_iter#.next_ref()
-            if next.is_none() { break }
-            auto &t = next.unwrap()
-            targets#.push(cede t.name.clone())
-        }
-    } else {
-        auto tgt_iter# = target_names.iter()
-        loop true {
-            auto next = tgt_iter#.next_ref()
-            if next.is_none() { break }
-            auto &tgt = next.unwrap()
-            if !all_names#.contains_key(tgt.clone()) {
-                auto msg# = string::from("target task '")
-                msg#.push_str(tgt.as_str())
-                msg#.push_str("' not found in configuration")
-                return Result<Vec<TaskSpec>, string>::Err(cede msg)
-            }
-            targets#.push(cede tgt.clone())
-        }
-    }
-
-    // 3. Compute reachable dependency closure (BFS)
-    auto reachable# = HashMap<string, bool>::new()
-    auto queue# = Vec<string>::new()
-
-    auto t_iter# = targets.iter()
-    loop true {
-        auto next = t_iter#.next_ref()
-        if next.is_none() { break }
-        auto &tgt = next.unwrap()
-        if !reachable#.contains_key(tgt.clone()) {
-            reachable#.insert(cede tgt.clone(), true)
-            queue#.push(cede tgt.clone())
-        }
-    }
-
-    auto q_head# = 0:usize
-    loop q_head < queue.len() {
-        auto curr_name = queue.get_ref(q_head).clone()
-        q_head += 1
-
-        auto task_opt = find_task_by_name(config.tasks, curr_name.clone())
-        if task_opt.is_none() {
-            auto msg# = string::from("unknown task: '")
-            msg#.push_str(curr_name.as_str())
-            msg#.push_str("'")
-            return Result<Vec<TaskSpec>, string>::Err(cede msg)
-        }
-        auto task = task_opt.unwrap()
-
-        auto needs_iter# = task.needs.iter()
-        loop true {
-            auto n_next = needs_iter#.next_ref()
-            if n_next.is_none() { break }
-            auto &dep = n_next.unwrap()
-
-            if !all_names#.contains_key(dep.clone()) {
-                auto msg# = string::from("task '")
-                msg#.push_str(task.name.as_str())
-                msg#.push_str("' references unknown dependency '")
-                msg#.push_str(dep.as_str())
-                msg#.push_str("'")
-                return Result<Vec<TaskSpec>, string>::Err(cede msg)
-            }
-
-            if !reachable#.contains_key(dep.clone()) {
-                reachable#.insert(cede dep.clone(), true)
-                queue#.push(cede dep.clone())
-            }
-        }
-    }
-
-    // 4. In-degree calculation within reachable subgraph
+    // 2. Global cycle detection using in-degrees on the full graph
+    auto all_names# = Vec<string>::new()
     auto in_degree# = HashMap<string, i32>::new()
     auto dependents# = HashMap<string, Vec<string>>::new()
 
-    auto reach_keys = collect_reachable_keys(reachable)
-    auto r_k_idx# = 0:usize
-    loop r_k_idx < reach_keys.len() {
-        auto &name = reach_keys.get_ref(r_k_idx)
-        in_degree#.insert(cede name.clone(), 0:i32)
-        dependents#.insert(cede name.clone(), cede Vec<string>::new())
-        r_k_idx += 1
+    auto init_i# = 0:usize
+    loop init_i < total_tasks {
+        auto &task = config.tasks.get_ref(init_i)
+        all_names#.push(cede task.name.clone())
+        in_degree#.insert(cede task.name.clone(), task.needs.len() as i32)
+        dependents#.insert(cede task.name.clone(), cede Vec<string>::new())
+        init_i += 1
     }
 
-    auto r_k_idx2# = 0:usize
-    loop r_k_idx2 < reach_keys.len() {
-        auto &t_name = reach_keys.get_ref(r_k_idx2)
-        r_k_idx2 += 1
-
-        auto task = find_task_by_name(config.tasks, t_name.clone()).unwrap()
-
+    auto edge_i# = 0:usize
+    loop edge_i < total_tasks {
+        auto &task = config.tasks.get_ref(edge_i)
         auto n_iter# = task.needs.iter()
         loop true {
-            auto n_next = n_iter#.next_ref()
-            if n_next.is_none() { break }
-            auto &dep = n_next.unwrap()
-
-            // If dependency is within reachable subgraph
-            if reachable#.contains_key(dep.clone()) {
-                auto &curr_deg = in_degree#.get_ref(t_name.clone()).unwrap()
-                auto new_deg = curr_deg + 1:i32
-                in_degree#.insert(cede t_name.clone(), new_deg)
-
-                auto mut_deps# = dependents#.remove(dep.clone()).unwrap()
-                mut_deps#.push(cede t_name.clone())
-                dependents#.insert(cede dep.clone(), cede mut_deps)
+            auto next = n_iter#.next_ref()
+            if next.is_none() { break }
+            auto &dep_name = next.unwrap()
+            auto &dep_list_ref = dependents#.get_ref(dep_name.clone()).unwrap()
+            auto dep_list_copy# = Vec<string>::new()
+            auto dl_iter# = dep_list_ref.iter()
+            loop true {
+                auto dl_next = dl_iter#.next_ref()
+                if dl_next.is_none() { break }
+                dep_list_copy#.push(cede dl_next.unwrap().clone())
             }
+            dep_list_copy#.push(cede task.name.clone())
+            dependents#.insert(cede dep_name.clone(), cede dep_list_copy)
         }
+        edge_i += 1
     }
 
-    // 5. Stable Topological Sort (Kahn's algorithm with index-ordered selection)
-    auto sorted_tasks# = Vec<TaskSpec>::new()
     auto processed_count# = 0:usize
-    auto total_reachable = reach_keys.len()
+    loop true {
+        auto found_zero# = false
+        auto zero_node# = string::from("")
 
-    loop processed_count < total_reachable {
-        // Find all ready candidates (in_degree == 0 and not yet scheduled)
-        auto best_candidate# = string::from("")
-        auto best_order# = 999999:usize
-        auto found_ready# = false
-
-        auto c_idx# = 0:usize
-        loop c_idx < reach_keys.len() {
-            auto &cand_name = reach_keys.get_ref(c_idx)
-            c_idx += 1
-
+        auto k# = 0:usize
+        loop k < all_names.len() {
+            auto &cand_name = all_names.get_ref(k)
             auto deg_opt = in_degree#.get_ref(cand_name.clone())
             if deg_opt.is_some() {
                 auto &deg = deg_opt.unwrap()
                 if deg == 0 {
-                    auto order = get_task_order_index(config.tasks, cand_name.clone())
-                    if order < best_order {
-                        best_order = order
-                        best_candidate = cand_name.clone()
-                        found_ready = true
-                    }
+                    found_zero = true
+                    zero_node = cand_name.clone()
+                    break
+                }
+            }
+            k += 1
+        }
+
+        if !found_zero { break }
+
+        in_degree#.insert(cede zero_node.clone(), -1:i32)
+        processed_count += 1
+
+        auto &deps_vec = dependents#.get_ref(zero_node.clone()).unwrap()
+        auto dep_iter# = deps_vec.iter()
+        loop true {
+            auto next = dep_iter#.next_ref()
+            if next.is_none() { break }
+            auto &dep_name = next.unwrap()
+            auto cur_opt = in_degree#.get_ref(dep_name.clone())
+            if cur_opt.is_some() {
+                auto &cur = cur_opt.unwrap()
+                if cur > 0 {
+                    auto new_cur = cur - 1:i32
+                    in_degree#.insert(cede dep_name.clone(), new_cur)
                 }
             }
         }
+    }
 
-        if !found_ready {
-            // Cycle detected!
-            return Result<Vec<TaskSpec>, string>::Err(string::from("cyclic dependency detected in task graph"))
+    if processed_count < total_tasks {
+        return Result<bool, string>::Err(string::from("cyclic dependency detected in task configuration"))
+    }
+
+    return Result<bool, string>::Ok(true)
+}
+
+pub fn build_execution_plan(
+    config: Config,
+    target_tasks: Vec<string>
+) -> Result<Vec<TaskSpec>, string> {
+    // 0. Perform full global DAG pre-flight validation first
+    auto global_val_res = validate_global_dag(config)
+    if global_val_res.is_err() {
+        return Result<Vec<TaskSpec>, string>::Err(global_val_res.unwrap_err())
+    }
+
+    auto task_map = build_task_map(config)
+    auto total_tasks = config.tasks.len()
+
+    // 1. Determine active tasks (either explicit targets or all tasks)
+    auto active_names# = Vec<string>::new()
+
+    if target_tasks.len() == 0 {
+        auto i# = 0:usize
+        loop i < total_tasks {
+            auto &t = config.tasks.get_ref(i)
+            active_names#.push(cede t.name.clone())
+            i += 1
+        }
+    } else {
+        // BFS to collect reachable dependency closure
+        auto queue# = Vec<string>::new()
+        auto visited# = HashMap<string, bool>::new()
+
+        auto t_idx# = 0:usize
+        loop t_idx < target_tasks.len() {
+            auto &target = target_tasks.get_ref(t_idx)
+            if !task_map.contains_key(target.clone()) {
+                auto err# = string::from("target task '")
+                err#.push_str(target.as_str())
+                err#.push_str("' not found in configuration")
+                return Result<Vec<TaskSpec>, string>::Err(cede err)
+            }
+            if !visited.contains_key(target.clone()) {
+                visited#.insert(cede target.clone(), true)
+                queue#.push(cede target.clone())
+            }
+            t_idx += 1
         }
 
-        // Mark candidate as processed (set in_degree to -1)
+        loop !queue.is_empty() {
+            auto curr = queue#.remove(0:usize).unwrap()
+            active_names#.push(cede curr.clone())
+
+            auto &task_ref = task_map.get_ref(curr.clone()).unwrap()
+            auto n_iter# = task_ref.needs.iter()
+            loop true {
+                auto next = n_iter#.next_ref()
+                if next.is_none() { break }
+                auto &dep = next.unwrap()
+                if !visited.contains_key(dep.clone()) {
+                    visited#.insert(cede dep.clone(), true)
+                    queue#.push(cede dep.clone())
+                }
+            }
+        }
+    }
+
+    // 2. Build index lookup for stable ordering (preserve declaration order in config)
+    auto decl_index# = HashMap<string, usize>::new()
+    auto idx# = 0:usize
+    loop idx < total_tasks {
+        auto &t = config.tasks.get_ref(idx)
+        decl_index#.insert(cede t.name.clone(), idx)
+        idx += 1
+    }
+
+    // 3. Compute in-degrees and adjacency within the active subset
+    auto in_degree# = HashMap<string, i32>::new()
+    auto dependents# = HashMap<string, Vec<string>>::new()
+
+    auto a_idx# = 0:usize
+    loop a_idx < active_names.len() {
+        auto &name = active_names.get_ref(a_idx)
+        auto &task = task_map.get_ref(name.clone()).unwrap()
+        in_degree#.insert(cede name.clone(), task.needs.len() as i32)
+        dependents#.insert(cede name.clone(), cede Vec<string>::new())
+        a_idx += 1
+    }
+
+    auto e_idx# = 0:usize
+    loop e_idx < active_names.len() {
+        auto &name = active_names.get_ref(e_idx)
+        auto &task = task_map.get_ref(name.clone()).unwrap()
+
+        auto n_iter# = task.needs.iter()
+        loop true {
+            auto next = n_iter#.next_ref()
+            if next.is_none() { break }
+            auto &dep_name = next.unwrap()
+
+            auto &dep_list_ref = dependents#.get_ref(dep_name.clone()).unwrap()
+            auto dep_list_copy# = Vec<string>::new()
+            auto dl_iter# = dep_list_ref.iter()
+            loop true {
+                auto dl_next = dl_iter#.next_ref()
+                if dl_next.is_none() { break }
+                dep_list_copy#.push(cede dl_next.unwrap().clone())
+            }
+            dep_list_copy#.push(cede name.clone())
+            dependents#.insert(cede dep_name.clone(), cede dep_list_copy)
+        }
+        e_idx += 1
+    }
+
+    // 4. Stable Topological Sort (Kahn's Algorithm with original declaration order tie-breaker)
+    auto plan# = Vec<TaskSpec>::new()
+    auto processed_count# = 0:usize
+    auto total_active = active_names.len()
+
+    loop true {
+        auto best_candidate# = string::from("")
+        auto best_index# = 999999:usize
+        auto found# = false
+
+        auto k# = 0:usize
+        loop k < active_names.len() {
+            auto &cand_name = active_names.get_ref(k)
+            auto deg_opt = in_degree#.get_ref(cand_name.clone())
+            if deg_opt.is_some() {
+                auto &deg = deg_opt.unwrap()
+                if deg == 0 {
+                    auto &cand_idx = decl_index#.get_ref(cand_name.clone()).unwrap()
+                    if cand_idx < best_index {
+                        best_index = cand_idx
+                        best_candidate = cand_name.clone()
+                        found = true
+                    }
+                }
+            }
+            k += 1
+        }
+
+        if !found { break }
+
         in_degree#.insert(cede best_candidate.clone(), -1:i32)
-        auto task_to_add = find_task_by_name(config.tasks, best_candidate.clone()).unwrap()
-        sorted_tasks#.push(cede task_to_add)
+        auto &task_spec = task_map.get_ref(best_candidate.clone()).unwrap()
+        plan#.push(cede task_spec.clone())
         processed_count += 1
 
-        // Decrement in-degree of all dependents
         auto &deps_vec = dependents#.get_ref(best_candidate.clone()).unwrap()
         auto dep_iter# = deps_vec.iter()
         loop true {
@@ -226,5 +287,9 @@ pub fn build_execution_plan(config: Config, target_names: Vec<string>) -> Result
         }
     }
 
-    return Result<Vec<TaskSpec>, string>::Ok(cede sorted_tasks)
+    if processed_count < total_active {
+        return Result<Vec<TaskSpec>, string>::Err(string::from("cyclic dependency detected in task configuration"))
+    }
+
+    return Result<Vec<TaskSpec>, string>::Ok(cede plan)
 }

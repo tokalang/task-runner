@@ -1,0 +1,5 @@
+version: 1
+tasks:
+  escape_task:
+    program: "/usr/bin/true"
+    cwd: "../../../outside"

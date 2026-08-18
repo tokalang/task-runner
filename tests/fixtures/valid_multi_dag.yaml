@@ -1,0 +1,17 @@
+version: 1
+tasks:
+  setup:
+    program: "/usr/bin/true"
+    args: []
+  lint:
+    needs: ["setup"]
+    program: "/usr/bin/true"
+    args: []
+  build:
+    needs: ["setup"]
+    program: "/usr/bin/true"
+    args: []
+  package:
+    needs: ["lint", "build"]
+    program: "/usr/bin/true"
+    args: []

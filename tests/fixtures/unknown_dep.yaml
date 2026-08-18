@@ -1,0 +1,9 @@
+version: 1
+tasks:
+  task_valid:
+    program: "/usr/bin/true"
+    args: []
+  task_broken:
+    needs: ["task_valid", "ghost_nonexistent_dependency"]
+    program: "/usr/bin/true"
+    args: []

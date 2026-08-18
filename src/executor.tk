@@ -1,0 +1,271 @@
+import core/option::{Option}
+import std/vec::{Vec}
+import std/time::{Instant, Duration}
+import std/process::{Command, ExitStatus, ProcessError}
+import std/io::{println}
+import src/config::{TaskSpec, TaskEnv}
+
+pub shape TaskRunResult (
+    name: string,
+    status_str: string,
+    exit_code: i32,
+    duration_str: string
+)
+
+impl TaskRunResult {
+    pub fn new(name: string, status_str: string, exit_code: i32, duration_str: string) -> TaskRunResult {
+        return TaskRunResult(
+            name = name.clone(),
+            status_str = status_str.clone(),
+            exit_code = exit_code,
+            duration_str = duration_str.clone()
+        )
+    }
+}
+
+pub shape ExecutionSummary (
+    total_tasks: usize,
+    success_count: usize,
+    failed_count: usize,
+    skipped_count: usize,
+    overall_success: bool,
+    results: Vec<TaskRunResult>
+)
+
+fn resolve_working_directory(base_dir: string, task_cwd: string) -> string {
+    if task_cwd.len() == 0 || task_cwd.as_str() == "." {
+        if base_dir.len() > 0 && base_dir.as_str() != "." {
+            return base_dir.clone()
+        }
+        return string::from(".")
+    }
+    if base_dir.len() > 0 && base_dir.as_str() != "." {
+        auto out# = base_dir.clone()
+        if !out#.as_str().ends_with("/") {
+            out#.push_char('/' as char)
+        }
+        out#.push_str(task_cwd.as_str())
+        return cede out
+    }
+    return task_cwd.clone()
+}
+
+pub fn execute_plan(
+    plan: Vec<TaskSpec>,
+    base_dir: string,
+    is_dry_run: bool
+) -> ExecutionSummary {
+    auto results# = Vec<TaskRunResult>::new()
+    auto total = plan.len()
+    auto success_count# = 0:usize
+    auto failed_count# = 0:usize
+    auto skipped_count# = 0:usize
+
+    if is_dry_run {
+        println("[DRY-RUN] Planning execution for DAG:")
+        auto i# = 0:usize
+        loop i < total {
+            auto &task = plan.get_ref(i)
+            auto step_num = string::from_int((i + 1:usize) as i32)
+            auto step_msg# = string::from("  (")
+            step_msg#.push_str(step_num.as_str())
+            step_msg#.push_str("/")
+            step_msg#.push_str(string::from_int(total as i32).as_str())
+            step_msg#.push_str(") Task: ")
+            step_msg#.push_str(task.name.as_str())
+            println("{}", step_msg)
+
+            auto prog_msg# = string::from("      Program: ")
+            prog_msg#.push_str(task.program.as_str())
+            println("{}", prog_msg)
+
+            auto args_msg# = string::from("      Args: [")
+            auto a_iter# = task.args.iter()
+            auto first_arg# = true
+            loop true {
+                auto next = a_iter#.next_ref()
+                if next.is_none() { break }
+                auto &arg = next.unwrap()
+                if !first_arg {
+                    args_msg#.push_str(", ")
+                }
+                first_arg = false
+                args_msg#.push_str("\"")
+                args_msg#.push_str(arg.as_str())
+                args_msg#.push_str("\"")
+            }
+            args_msg#.push_str("]")
+            println("{}", args_msg)
+
+            auto cwd_val = resolve_working_directory(base_dir.clone(), task.cwd.clone())
+            auto cwd_msg# = string::from("      CWD: ")
+            cwd_msg#.push_str(cwd_val.as_str())
+            println("{}", cwd_msg)
+
+            if task.env.len() > 0 {
+                auto env_msg# = string::from("      Env: {")
+                auto e_iter# = task.env.iter()
+                auto first_env# = true
+                loop true {
+                    auto next = e_iter#.next_ref()
+                    if next.is_none() { break }
+                    auto &e = next.unwrap()
+                    if !first_env {
+                        env_msg#.push_str(", ")
+                    }
+                    first_env = false
+                    env_msg#.push_str(e.key.as_str())
+                    env_msg#.push_str(": \"")
+                    env_msg#.push_str(e.value.as_str())
+                    env_msg#.push_str("\"")
+                }
+                env_msg#.push_str("}")
+                println("{}", env_msg)
+            }
+
+            results#.push(TaskRunResult::new(
+                task.name.clone(),
+                string::from("DRY_RUN"),
+                0,
+                string::from("0ms")
+            ))
+            i += 1
+        }
+
+        return ExecutionSummary(
+            total_tasks = total,
+            success_count = total,
+            failed_count = 0,
+            skipped_count = 0,
+            overall_success = true,
+            results = cede results
+        )
+    }
+
+    // Live execution
+    auto i# = 0:usize
+    loop i < total {
+        auto &task = plan.get_ref(i)
+        auto step_num = string::from_int((i + 1:usize) as i32)
+        auto start_msg# = string::from("==> [")
+        start_msg#.push_str(step_num.as_str())
+        start_msg#.push_str("/")
+        start_msg#.push_str(string::from_int(total as i32).as_str())
+        start_msg#.push_str("] Running task '")
+        start_msg#.push_str(task.name.as_str())
+        start_msg#.push_str("'...")
+        println("{}", start_msg)
+
+        auto cmd# = Command::new(task.program.clone())
+        auto a_iter# = task.args.iter()
+        loop true {
+            auto next = a_iter#.next_ref()
+            if next.is_none() { break }
+            auto &arg = next.unwrap()
+            cmd#.arg(arg.clone())
+        }
+
+        auto cwd_val = resolve_working_directory(base_dir.clone(), task.cwd.clone())
+        if cwd_val.len() > 0 && cwd_val.as_str() != "." {
+            cmd#.current_dir(cwd_val)
+        }
+
+        auto e_iter# = task.env.iter()
+        loop true {
+            auto next = e_iter#.next_ref()
+            if next.is_none() { break }
+            auto &e = next.unwrap()
+            cmd#.env(e.key.clone(), e.value.clone())
+        }
+
+        auto start_time = Instant::now()
+        auto status_res = cmd#.try_status()
+        auto duration = start_time.elapsed()
+        auto dur_str = duration.to_string()
+
+        auto is_task_ok# = false
+        auto exit_code# = 1:i32
+
+        match status_res {
+            auto Ok(status) => {
+                if status.success() {
+                    is_task_ok = true
+                    exit_code = 0
+                } else {
+                    is_task_ok = false
+                    exit_code = status.legacy_code()
+                }
+            }
+            auto Err(_) => {
+                is_task_ok = false
+                exit_code = 1
+            }
+        }
+
+        if is_task_ok {
+            auto ok_msg# = string::from("  [+] Task '")
+            ok_msg#.push_str(task.name.as_str())
+            ok_msg#.push_str("' completed successfully (")
+            ok_msg#.push_str(dur_str.as_str())
+            ok_msg#.push_str(")")
+            println("{}", ok_msg)
+
+            results#.push(TaskRunResult::new(
+                task.name.clone(),
+                string::from("SUCCESS"),
+                0,
+                dur_str
+            ))
+            success_count += 1
+            i += 1
+        } else {
+            auto err_msg# = string::from("  [-] Task '")
+            err_msg#.push_str(task.name.as_str())
+            err_msg#.push_str("' failed with exit code ")
+            err_msg#.push_str(string::from_int(exit_code).as_str())
+            err_msg#.push_str(" (")
+            err_msg#.push_str(dur_str.as_str())
+            err_msg#.push_str(")")
+            println("{}", err_msg)
+
+            results#.push(TaskRunResult::new(
+                task.name.clone(),
+                string::from("FAILED"),
+                exit_code,
+                dur_str
+            ))
+            failed_count += 1
+
+            // Fail-Fast: skip all remaining downstream tasks
+            auto rem_index# = i + 1:usize
+            loop rem_index < total {
+                auto &rem_task = plan.get_ref(rem_index)
+                auto skip_msg# = string::from("  [!] Task '")
+                skip_msg#.push_str(rem_task.name.as_str())
+                skip_msg#.push_str("' skipped due to previous failure (fail-fast)")
+                println("{}", skip_msg)
+
+                results#.push(TaskRunResult::new(
+                    rem_task.name.clone(),
+                    string::from("SKIPPED"),
+                    -1,
+                    string::from("0ms")
+                ))
+                skipped_count += 1
+                rem_index += 1
+            }
+
+            break
+        }
+    }
+
+    auto overall_success = (failed_count == 0 && skipped_count == 0)
+    return ExecutionSummary(
+        total_tasks = total,
+        success_count = success_count,
+        failed_count = failed_count,
+        skipped_count = skipped_count,
+        overall_success = overall_success,
+        results = cede results
+    )
+}

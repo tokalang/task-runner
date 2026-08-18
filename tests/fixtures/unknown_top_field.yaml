@@ -1,0 +1,6 @@
+version: 1
+invalid_extra_field: "disallowed"
+tasks:
+  task_one:
+    program: "/usr/bin/true"
+    args: []

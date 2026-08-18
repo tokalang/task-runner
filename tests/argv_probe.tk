@@ -1,0 +1,50 @@
+import std/env as env
+import std/vec::{Vec}
+import std/io::{println}
+
+fn main() -> i32 {
+    auto all_args = env::args()
+    auto i# = 0:usize
+    loop i < all_args.len() {
+        auto &arg = all_args.get_ref(i)
+        auto idx_str = string::from_int(i as i32)
+        auto line# = string::from("ARGV[")
+        line#.push_str(idx_str.as_str())
+        line#.push_str("]=")
+        line#.push_str(arg.as_str())
+        println("{}", line)
+        i += 1
+    }
+
+    auto cwd = env::current_dir()
+    auto cwd_line# = string::from("CWD=")
+    cwd_line#.push_str(cwd.as_str())
+    println("{}", cwd_line)
+
+    auto test_env_opt = env::var(string::from("TASK_RUNNER_TEST_ENV"))
+    match test_env_opt {
+        auto Some(&val) => {
+            auto env_line# = string::from("ENV[TASK_RUNNER_TEST_ENV]=")
+            env_line#.push_str(val.as_str())
+            println("{}", env_line)
+        }
+        auto None => {
+            println("ENV[TASK_RUNNER_TEST_ENV]=<UNSET>")
+        }
+    }
+
+    auto probe_mode = env::var(string::from("PROBE_EXIT_CODE"))
+    match probe_mode {
+        auto Some(&code_str) => {
+            if code_str.as_str() == "42" {
+                return 42
+            }
+            if code_str.as_str() == "1" {
+                return 1
+            }
+        }
+        auto None => {}
+    }
+
+    return 0
+}

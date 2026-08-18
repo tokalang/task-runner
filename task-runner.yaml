@@ -1,0 +1,9 @@
+version: 1
+tasks:
+  check:
+    program: "/usr/bin/true"
+    args: []
+  info:
+    needs: ["check"]
+    program: "/bin/echo"
+    args: ["task-runner initialized successfully"]

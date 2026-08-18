@@ -1,0 +1,22 @@
+version: 1
+tasks:
+  clean:
+    program: "/bin/echo"
+    args: ["cleaning previous build artifacts..."]
+  lint:
+    program: "/usr/bin/true"
+    args: []
+  compile:
+    needs: ["clean", "lint"]
+    program: "/bin/echo"
+    args: ["compiling source modules..."]
+    env:
+      BUILD_MODE: "release"
+  test:
+    needs: ["compile"]
+    program: "/usr/bin/true"
+    args: []
+  package:
+    needs: ["test"]
+    program: "/bin/echo"
+    args: ["packaging build output..."]

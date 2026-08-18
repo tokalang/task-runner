@@ -1,0 +1,5 @@
+version: 1
+tasks:
+  task_one:
+    program: "/usr/bin/true"
+    command: "/bin/sh -c 'echo not allowed'"

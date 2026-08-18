@@ -1,0 +1,14 @@
+version: 1
+tasks:
+  task_a:
+    needs: ["task_c"]
+    program: "/usr/bin/true"
+    args: []
+  task_b:
+    needs: ["task_a"]
+    program: "/usr/bin/true"
+    args: []
+  task_c:
+    needs: ["task_b"]
+    program: "/usr/bin/true"
+    args: []

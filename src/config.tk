@@ -1,0 +1,432 @@
+import core/option::{Option}
+import core/result::{Result}
+import std/vec::{Vec}
+import std/hashmap::{HashMap}
+import stdx/serde/yaml::{parse as parse_yaml, YamlError}
+import stdx/serde/json::{JsonNode}
+
+pub shape TaskEnv (
+    key: string,
+    value: string
+)
+
+impl TaskEnv {
+    pub fn new(key: string, value: string) -> TaskEnv {
+        return TaskEnv(key = key.clone(), value = value.clone())
+    }
+
+    pub fn clone(self) -> TaskEnv {
+        return TaskEnv(key = self.key.clone(), value = self.value.clone())
+    }
+}
+
+pub shape TaskSpec (
+    name: string,
+    program: string,
+    args: Vec<string>,
+    needs: Vec<string>,
+    cwd: string,
+    env: Vec<TaskEnv>
+)
+
+impl TaskSpec {
+    pub fn new(
+        name: string,
+        program: string,
+        cede args: Vec<string>,
+        cede needs: Vec<string>,
+        cwd: string,
+        cede env: Vec<TaskEnv>
+    ) -> TaskSpec {
+        return TaskSpec(
+            name = name.clone(),
+            program = program.clone(),
+            args = cede args,
+            needs = cede needs,
+            cwd = cwd.clone(),
+            env = cede env
+        )
+    }
+
+    pub fn clone(self) -> TaskSpec {
+        auto args_copy# = Vec<string>::new()
+        auto a_iter# = self.args.iter()
+        loop true {
+            auto next = a_iter#.next_ref()
+            if next.is_none() { break }
+            args_copy#.push(cede next.unwrap().clone())
+        }
+
+        auto needs_copy# = Vec<string>::new()
+        auto n_iter# = self.needs.iter()
+        loop true {
+            auto next = n_iter#.next_ref()
+            if next.is_none() { break }
+            needs_copy#.push(cede next.unwrap().clone())
+        }
+
+        auto env_copy# = Vec<TaskEnv>::new()
+        auto e_iter# = self.env.iter()
+        loop true {
+            auto next = e_iter#.next_ref()
+            if next.is_none() { break }
+            env_copy#.push(cede next.unwrap().clone())
+        }
+
+        return TaskSpec(
+            name = self.name.clone(),
+            program = self.program.clone(),
+            args = cede args_copy,
+            needs = cede needs_copy,
+            cwd = self.cwd.clone(),
+            env = cede env_copy
+        )
+    }
+}
+
+pub shape Config (
+    version: i32,
+    tasks: Vec<TaskSpec>
+)
+
+fn str_contains(haystack: str, needle: str) -> bool {
+    if needle.len() > haystack.len() { return false }
+    auto max_i = haystack.len() - needle.len()
+    auto i# = 0:usize
+    loop i <= max_i {
+        auto j# = 0:usize
+        auto match_all# = true
+        loop j < needle.len() {
+            if haystack.byte_at(i + j) != needle.byte_at(j) {
+                match_all = false
+                break
+            }
+            j += 1
+        }
+        if match_all { return true }
+        i += 1
+    }
+    return false
+}
+
+fn check_escaping_path(path_str: string) -> bool {
+    auto view = path_str.as_str()
+    if view == ".." {
+        return true
+    }
+    if view.starts_with("../") {
+        return true
+    }
+    if str_contains(view, "/../") {
+        return true
+    }
+    if view.ends_with("/..") {
+        return true
+    }
+    return false
+}
+
+fn collect_map_keys(m: HashMap<string, JsonNode>) -> Vec<string> {
+    auto keys# = Vec<string>::new()
+    auto iter# = m.iter()
+    loop true {
+        auto next = iter#.next_ref()
+        if next.is_none() { break }
+        auto entry = next.unwrap()
+        keys#.push(cede entry.key().clone())
+    }
+    return cede keys
+}
+
+pub fn parse_config(yaml_text: string) -> Result<Config, string> {
+    auto parse_res = parse_yaml(yaml_text.as_str())
+    if parse_res.is_err() {
+        auto err = parse_res.unwrap_err()
+        auto msg# = string::from("YAML parse error: ")
+        msg#.push_str(err.to_string().as_str())
+        return Result<Config, string>::Err(cede msg)
+    }
+
+    auto root = parse_res.unwrap()
+    match cede root {
+        auto ObjectNode('top_fields) => {
+            auto top_fields# = cede 'top_fields
+            
+            // Check for unknown top-level keys
+            auto top_keys = collect_map_keys(top_fields)
+            auto k_idx# = 0:usize
+            loop k_idx < top_keys.len() {
+                auto &k = top_keys.get_ref(k_idx)
+                if k.as_str() != "version" && k.as_str() != "tasks" {
+                    auto err_msg# = string::from("unexpected top-level field: '")
+                    err_msg#.push_str(k.as_str())
+                    err_msg#.push_str("' (only 'version' and 'tasks' are allowed)")
+                    return Result<Config, string>::Err(cede err_msg)
+                }
+                k_idx += 1
+            }
+
+            // Version validation
+            auto version_node = top_fields#.remove(string::from("version"))
+            if version_node.is_none() {
+                return Result<Config, string>::Err(string::from("missing required top-level field 'version'"))
+            }
+            auto version# = 0:i32
+            match cede version_node.unwrap() {
+                auto NumNode(n) => {
+                    if n == 1.0 {
+                        version = 1
+                    } else {
+                        return Result<Config, string>::Err(string::from("unsupported version: only version 1 is supported"))
+                    }
+                }
+                _ => return Result<Config, string>::Err(string::from("version must be integer 1"))
+            }
+
+            // Tasks validation
+            auto tasks_node = top_fields#.remove(string::from("tasks"))
+            if tasks_node.is_none() {
+                return Result<Config, string>::Err(string::from("missing required top-level field 'tasks'"))
+            }
+
+            match cede tasks_node.unwrap() {
+                auto ObjectNode('tasks_map) => {
+                    auto tasks_map# = cede 'tasks_map
+                    auto tasks_vec# = Vec<TaskSpec>::new()
+
+                    auto task_keys = collect_map_keys(tasks_map)
+                    auto t_idx# = 0:usize
+                    loop t_idx < task_keys.len() {
+                        auto &task_name = task_keys.get_ref(t_idx)
+                        if task_name.len() == 0 {
+                            return Result<Config, string>::Err(string::from("task name cannot be empty"))
+                        }
+                        t_idx += 1
+                    }
+
+                    auto t_run_idx# = 0:usize
+                    loop t_run_idx < task_keys.len() {
+                        auto task_name = task_keys.get_ref(t_run_idx).clone()
+                        t_run_idx += 1
+
+                        auto task_node_opt = tasks_map#.remove(task_name.clone())
+                        if task_node_opt.is_none() { continue }
+
+                        match cede task_node_opt.unwrap() {
+                            auto ObjectNode('fields) => {
+                                auto fields# = cede 'fields
+
+                                // Check unknown fields in task
+                                auto field_keys = collect_map_keys(fields)
+                                auto f_idx# = 0:usize
+                                loop f_idx < field_keys.len() {
+                                    auto &f_key = field_keys.get_ref(f_idx)
+                                    if f_key.as_str() != "program" &&
+                                       f_key.as_str() != "args" &&
+                                       f_key.as_str() != "needs" &&
+                                       f_key.as_str() != "cwd" &&
+                                       f_key.as_str() != "env" {
+                                        auto err_msg# = string::from("task '")
+                                        err_msg#.push_str(task_name.as_str())
+                                        err_msg#.push_str("' has unexpected field '")
+                                        err_msg#.push_str(f_key.as_str())
+                                        err_msg#.push_str("'")
+                                        return Result<Config, string>::Err(cede err_msg)
+                                    }
+                                    f_idx += 1
+                                }
+
+                                // program (required string)
+                                auto prog_node = fields#.remove(string::from("program"))
+                                if prog_node.is_none() {
+                                    auto err_msg# = string::from("task '")
+                                    err_msg#.push_str(task_name.as_str())
+                                    err_msg#.push_str("' is missing required field 'program'")
+                                    return Result<Config, string>::Err(cede err_msg)
+                                }
+                                auto program# = string::from("")
+                                match cede prog_node.unwrap() {
+                                    auto StrNode('s) => {
+                                        if 's.len() == 0 {
+                                            auto err_msg# = string::from("task '")
+                                            err_msg#.push_str(task_name.as_str())
+                                            err_msg#.push_str("': 'program' cannot be empty")
+                                            return Result<Config, string>::Err(cede err_msg)
+                                        }
+                                        program = cede 's
+                                    }
+                                    _ => {
+                                        auto err_msg# = string::from("task '")
+                                        err_msg#.push_str(task_name.as_str())
+                                        err_msg#.push_str("': 'program' must be a string")
+                                        return Result<Config, string>::Err(cede err_msg)
+                                    }
+                                }
+
+                                // args (optional list of strings)
+                                auto args# = Vec<string>::new()
+                                auto args_node = fields#.remove(string::from("args"))
+                                if args_node.is_some() {
+                                    match cede args_node.unwrap() {
+                                        auto ArrayNode('items) => {
+                                            auto items# = cede 'items
+                                            loop !items.is_empty() {
+                                                auto item = items#.remove(0:usize).unwrap()
+                                                match cede item {
+                                                    auto StrNode('s) => args#.push(cede 's)
+                                                    _ => {
+                                                        auto err_msg# = string::from("task '")
+                                                        err_msg#.push_str(task_name.as_str())
+                                                        err_msg#.push_str("': 'args' entries must be strings")
+                                                        return Result<Config, string>::Err(cede err_msg)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {
+                                            auto err_msg# = string::from("task '")
+                                            err_msg#.push_str(task_name.as_str())
+                                            err_msg#.push_str("': 'args' must be a list of strings")
+                                            return Result<Config, string>::Err(cede err_msg)
+                                        }
+                                    }
+                                }
+
+                                // needs (optional list of strings)
+                                auto needs# = Vec<string>::new()
+                                auto needs_node = fields#.remove(string::from("needs"))
+                                if needs_node.is_some() {
+                                    match cede needs_node.unwrap() {
+                                        auto ArrayNode('items) => {
+                                            auto items# = cede 'items
+                                            loop !items.is_empty() {
+                                                auto item = items#.remove(0:usize).unwrap()
+                                                match cede item {
+                                                    auto StrNode('s) => {
+                                                        if 's.len() == 0 {
+                                                            auto err_msg# = string::from("task '")
+                                                            err_msg#.push_str(task_name.as_str())
+                                                            err_msg#.push_str("': 'needs' entry cannot be empty")
+                                                            return Result<Config, string>::Err(cede err_msg)
+                                                        }
+                                                        needs#.push(cede 's)
+                                                    }
+                                                    _ => {
+                                                        auto err_msg# = string::from("task '")
+                                                        err_msg#.push_str(task_name.as_str())
+                                                        err_msg#.push_str("': 'needs' entries must be strings")
+                                                        return Result<Config, string>::Err(cede err_msg)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {
+                                            auto err_msg# = string::from("task '")
+                                            err_msg#.push_str(task_name.as_str())
+                                            err_msg#.push_str("': 'needs' must be a list of strings")
+                                            return Result<Config, string>::Err(cede err_msg)
+                                        }
+                                    }
+                                }
+
+                                // cwd (optional string, defaults to "")
+                                auto cwd# = string::from("")
+                                auto cwd_node = fields#.remove(string::from("cwd"))
+                                if cwd_node.is_some() {
+                                    match cede cwd_node.unwrap() {
+                                        auto StrNode('s) => {
+                                            if check_escaping_path('s.clone()) {
+                                                auto err_msg# = string::from("task '")
+                                                err_msg#.push_str(task_name.as_str())
+                                                err_msg#.push_str("': 'cwd' cannot escape configuration directory ('..')")
+                                                return Result<Config, string>::Err(cede err_msg)
+                                            }
+                                            cwd = cede 's
+                                        }
+                                        _ => {
+                                            auto err_msg# = string::from("task '")
+                                            err_msg#.push_str(task_name.as_str())
+                                            err_msg#.push_str("': 'cwd' must be a string")
+                                            return Result<Config, string>::Err(cede err_msg)
+                                        }
+                                    }
+                                }
+
+                                // env (optional mapping)
+                                auto env_vec# = Vec<TaskEnv>::new()
+                                auto env_node = fields#.remove(string::from("env"))
+                                if env_node.is_some() {
+                                    match cede env_node.unwrap() {
+                                        auto ObjectNode('env_map) => {
+                                            auto env_map# = cede 'env_map
+                                            auto env_keys = collect_map_keys(env_map)
+                                            auto e_idx# = 0:usize
+                                            loop e_idx < env_keys.len() {
+                                                auto ek = env_keys.get_ref(e_idx).clone()
+                                                e_idx += 1
+
+                                                if ek.len() == 0 {
+                                                    auto err_msg# = string::from("task '")
+                                                    err_msg#.push_str(task_name.as_str())
+                                                    err_msg#.push_str("': env key cannot be empty")
+                                                    return Result<Config, string>::Err(cede err_msg)
+                                                }
+
+                                                auto ev_node = env_map#.remove(ek.clone()).unwrap()
+                                                match cede ev_node {
+                                                    auto StrNode('s) => env_vec#.push(TaskEnv::new(ek, cede 's))
+                                                    auto NumNode(n) => env_vec#.push(TaskEnv::new(ek, string::from_int(n as i32)))
+                                                    auto BoolNode(b) => {
+                                                        if b {
+                                                            env_vec#.push(TaskEnv::new(ek, string::from("true")))
+                                                        } else {
+                                                            env_vec#.push(TaskEnv::new(ek, string::from("false")))
+                                                        }
+                                                    }
+                                                    _ => {
+                                                        auto err_msg# = string::from("task '")
+                                                        err_msg#.push_str(task_name.as_str())
+                                                        err_msg#.push_str("': env values must be scalar strings")
+                                                        return Result<Config, string>::Err(cede err_msg)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        _ => {
+                                            auto err_msg# = string::from("task '")
+                                            err_msg#.push_str(task_name.as_str())
+                                            err_msg#.push_str("': 'env' must be a mapping")
+                                            return Result<Config, string>::Err(cede err_msg)
+                                        }
+                                    }
+                                }
+
+                                tasks_vec#.push(TaskSpec::new(
+                                    task_name,
+                                    program,
+                                    cede args,
+                                    cede needs,
+                                    cwd,
+                                    cede env_vec
+                                ))
+                            }
+                            _ => {
+                                auto err_msg# = string::from("task '")
+                                err_msg#.push_str(task_name.as_str())
+                                err_msg#.push_str("' must be a mapping")
+                                return Result<Config, string>::Err(cede err_msg)
+                            }
+                        }
+                    }
+
+                    return Result<Config, string>::Ok(Config(
+                        version = version,
+                        tasks = cede tasks_vec
+                    ))
+                }
+                _ => return Result<Config, string>::Err(string::from("'tasks' must be a YAML mapping"))
+            }
+        }
+        _ => return Result<Config, string>::Err(string::from("configuration root must be a YAML mapping"))
+    }
+}

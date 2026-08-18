@@ -1,0 +1,125 @@
+import std/vec::{Vec}
+import std/io::{println}
+import src/config::{TaskSpec}
+import src/executor::{ExecutionSummary, TaskRunResult}
+
+pub fn print_task_list(tasks: Vec<TaskSpec>) {
+    println("Available Tasks:")
+    auto i# = 0:usize
+    loop i < tasks.len() {
+        auto &t = tasks.get_ref(i)
+        auto line# = string::from("  * ")
+        line#.push_str(t.name.as_str())
+        line#.push_str(" (program: ")
+        line#.push_str(t.program.as_str())
+        if t.needs.len() > 0 {
+            line#.push_str(", needs: [")
+            auto n_iter# = t.needs.iter()
+            auto first# = true
+            loop true {
+                auto next = n_iter#.next_ref()
+                if next.is_none() { break }
+                auto &n = next.unwrap()
+                if !first {
+                    line#.push_str(", ")
+                }
+                first = false
+                line#.push_str(n.as_str())
+            }
+            line#.push_str("]")
+        }
+        line#.push_str(")")
+        println("{}", line)
+        i += 1
+    }
+}
+
+pub fn print_plan(plan: Vec<TaskSpec>) {
+    println("Topological Execution Plan:")
+    auto i# = 0:usize
+    loop i < plan.len() {
+        auto &t = plan.get_ref(i)
+        auto num_str = string::from_int((i + 1:usize) as i32)
+        auto line# = string::from("  ")
+        line#.push_str(num_str.as_str())
+        line#.push_str(". ")
+        line#.push_str(t.name.as_str())
+        if t.needs.len() > 0 {
+            line#.push_str(" (needs: ")
+            auto n_iter# = t.needs.iter()
+            auto first# = true
+            loop true {
+                auto next = n_iter#.next_ref()
+                if next.is_none() { break }
+                auto &n = next.unwrap()
+                if !first {
+                    line#.push_str(", ")
+                }
+                first = false
+                line#.push_str(n.as_str())
+            }
+            line#.push_str(")")
+        }
+        println("{}", line)
+        i += 1
+    }
+}
+
+pub fn print_summary(summary: ExecutionSummary) {
+    println("\n====================== Task Execution Summary ======================")
+    auto i# = 0:usize
+    loop i < summary.results.len() {
+        auto &res = summary.results.get_ref(i)
+        auto line# = string::from("  ")
+        line#.push_str(res.name.as_str())
+        auto pad = 20:usize
+        if res.name.len() < pad {
+            auto diff = pad - res.name.len()
+            auto k# = 0:usize
+            loop k < diff {
+                line#.push_char(' ' as char)
+                k += 1
+            }
+        }
+        line#.push_str(" [")
+        line#.push_str(res.status_str.as_str())
+        line#.push_str("] ")
+
+        if res.status_str.as_str() == "SUCCESS" {
+            line#.push_str("in ")
+            line#.push_str(res.duration_str.as_str())
+        } else {
+            if res.status_str.as_str() == "FAILED" {
+                line#.push_str("exit code: ")
+                line#.push_str(string::from_int(res.exit_code).as_str())
+                line#.push_str(" (")
+                line#.push_str(res.duration_str.as_str())
+                line#.push_str(")")
+            } else {
+                if res.status_str.as_str() == "SKIPPED" {
+                    line#.push_str("(skipped due to upstream failure)")
+                }
+            }
+        }
+        println("{}", line)
+        i += 1
+    }
+
+    println("--------------------------------------------------------------------")
+    auto stats# = string::from("Total: ")
+    stats#.push_str(string::from_int(summary.total_tasks as i32).as_str())
+    stats#.push_str(" | Passed: ")
+    stats#.push_str(string::from_int(summary.success_count as i32).as_str())
+    stats#.push_str(" | Failed: ")
+    stats#.push_str(string::from_int(summary.failed_count as i32).as_str())
+    stats#.push_str(" | Skipped: ")
+    stats#.push_str(string::from_int(summary.skipped_count as i32).as_str())
+    println("{}", stats)
+
+    if summary.overall_success {
+        println("Result: SUCCESS")
+    } else {
+        println("Result: FAILURE")
+    }
+    println("====================================================================")
+}

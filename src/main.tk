@@ -1,0 +1,155 @@
+import std/vec::{Vec}
+import std/env as env
+import std/fs as fs
+import std/io::{println}
+import src/config::{Config, TaskSpec, parse_config}
+import src/graph::{build_execution_plan}
+import src/executor::{execute_plan, ExecutionSummary}
+import src/report::{print_task_list, print_plan, print_summary}
+
+fn print_usage() {
+    println("task-runner 0.1.0 - A local, deterministic DAG task orchestration CLI")
+    println("Usage:")
+    println("  task-runner [--file <path>] [--plan | --dry-run | --list] [target_task...]")
+    println("")
+    println("Options:")
+    println("  -f, --file <path>   Path to configuration file (default: task-runner.yaml)")
+    println("  -p, --plan          Print the computed topological plan without execution")
+    println("  -n, --dry-run       Simulate planned execution without spawning child processes")
+    println("  -l, --list          List all defined tasks and their direct dependencies")
+    println("  -v, --version       Print version information")
+    println("  -h, --help          Print this help message")
+}
+
+fn get_dirname(filepath: string) -> string {
+    auto view = filepath.as_str()
+    auto last_slash_opt = view.last_index_of('/' as char)
+    if last_slash_opt.is_none() {
+        return string::from(".")
+    }
+    auto last_slash = last_slash_opt.unwrap()
+    if last_slash == 0 {
+        return string::from("/")
+    }
+    auto sub_view = view.substring(0:usize, last_slash)
+    return string::from(sub_view)
+}
+
+fn main() -> i32 {
+    auto cli_args = env::args()
+    auto config_file# = string::from("task-runner.yaml")
+    auto is_plan# = false
+    auto is_dry_run# = false
+    auto is_list# = false
+    auto target_tasks# = Vec<string>::new()
+
+    auto i# = 1:usize
+    auto total_args = cli_args.len()
+    loop i < total_args {
+        auto &arg = cli_args.get_ref(i)
+        auto arg_str = arg.as_str()
+
+        if arg_str == "-h" || arg_str == "--help" {
+            print_usage()
+            return 0
+        }
+
+        if arg_str == "-v" || arg_str == "--version" {
+            println("task-runner 0.1.0")
+            return 0
+        }
+
+        if arg_str == "-p" || arg_str == "--plan" {
+            is_plan = true
+            i += 1
+            continue
+        }
+
+        if arg_str == "-n" || arg_str == "--dry-run" {
+            is_dry_run = true
+            i += 1
+            continue
+        }
+
+        if arg_str == "-l" || arg_str == "--list" {
+            is_list = true
+            i += 1
+            continue
+        }
+
+        if arg_str == "-f" || arg_str == "--file" {
+            auto next_idx = i + 1:usize
+            if next_idx >= total_args {
+                println("Error: --file requires an argument")
+                return 1
+            }
+            config_file = cli_args.get_ref(next_idx).clone()
+            i += 2:usize
+            continue
+        }
+
+        if arg_str.starts_with("-") {
+            auto err# = string::from("Error: unrecognized option '")
+            err#.push_str(arg_str)
+            err#.push_str("'")
+            println("{}", err)
+            return 1
+        }
+
+        target_tasks#.push(cede arg.clone())
+        i += 1
+    }
+
+    // Read YAML configuration file
+    auto read_res = fs::read_to_string(config_file.clone())
+    if !read_res.is_ok() {
+        auto err# = string::from("Error reading configuration file '")
+        err#.push_str(config_file.as_str())
+        err#.push_str("': ")
+        err#.push_str(read_res.unwrap_err().as_str())
+        println("{}", err)
+        return 1
+    }
+
+    auto yaml_content = read_res.unwrap()
+    auto parse_res = parse_config(yaml_content)
+    if parse_res.is_err() {
+        auto err# = string::from("Configuration error: ")
+        err#.push_str(parse_res.unwrap_err().as_str())
+        println("{}", err)
+        return 1
+    }
+
+    auto config = parse_res.unwrap()
+    auto base_dir = get_dirname(config_file.clone())
+
+    if is_list {
+        print_task_list(config.tasks)
+        return 0
+    }
+
+    // Build execution DAG plan
+    auto plan_res = build_execution_plan(config, target_tasks)
+    if plan_res.is_err() {
+        auto err# = string::from("DAG planning error: ")
+        err#.push_str(plan_res.unwrap_err().as_str())
+        println("{}", err)
+        return 1
+    }
+
+    auto plan = plan_res.unwrap()
+
+    if is_plan {
+        print_plan(plan)
+        return 0
+    }
+
+    // Execute plan (either dry-run or live)
+    auto summary = execute_plan(plan, base_dir, is_dry_run)
+    print_summary(summary)
+
+    if summary.overall_success {
+        return 0
+    }
+    return 1
+}

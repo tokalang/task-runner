@@ -1,0 +1,11 @@
+version: 1
+tasks:
+  zebra:
+    program: "/usr/bin/true"
+    args: []
+  middle:
+    program: "/usr/bin/true"
+    args: []
+  alpha:
+    program: "/usr/bin/true"
+    args: []

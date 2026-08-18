@@ -29,7 +29,7 @@ def run_cmd(cmd, cwd=None, check=True):
     return res
 
 def main():
-    log("Starting task-runner v0.1.1 qualification test suite...")
+    log("Starting task-runner v0.1.2 qualification test suite...")
     repo_root = pathlib.Path(__file__).resolve().parent.parent
     tokac_bin, sdk_lib = find_sdk()
     log(f"Using Toka compiler: {tokac_bin}")
@@ -67,22 +67,20 @@ def main():
     assert "Usage:" in res.stdout, "Help output missing Usage header"
 
     res = run_cmd([str(bin_path), "--version"])
-    assert "task-runner 0.1.1" in res.stdout, "Version string mismatch"
+    assert "task-runner 0.1.2" in res.stdout, "Version string mismatch"
 
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "valid_multi_dag.yaml"), "--list"])
     assert "* setup" in res.stdout and "* package" in res.stdout, "--list output missing tasks"
 
-    # Step 4: Topological execution plan (--plan)
-    log("Step 4: Testing deterministic topological sort (--plan)...")
-    res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "valid_multi_dag.yaml"), "--plan"])
+    # Step 4: Deterministic Topological Sort with Lexicographical Tie-breaking
+    log("Step 4: Testing deterministic lexicographical tie-breaking (--plan)...")
+    res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "lexicographical_dag.yaml"), "--plan"])
     plan_out = res.stdout
-    idx_setup = plan_out.find("1. setup")
-    idx_lint = plan_out.find("lint")
-    idx_build = plan_out.find("build")
-    idx_package = plan_out.find("4. package")
-    assert idx_setup != -1 and idx_package != -1, "Plan missing root or leaf tasks"
-    assert idx_setup < idx_lint < idx_package, "Topological order invalid for lint"
-    assert idx_setup < idx_build < idx_package, "Topological order invalid for build"
+    idx_alpha = plan_out.find("1. alpha")
+    idx_middle = plan_out.find("2. middle")
+    idx_zebra = plan_out.find("3. zebra")
+    assert idx_alpha != -1 and idx_middle != -1 and idx_zebra != -1, "Plan missing expected tasks"
+    assert idx_alpha < idx_middle < idx_zebra, f"Lexicographical order violated:\n{plan_out}"
 
     # Step 5: Multi-level DAG execution
     log("Step 5: Testing multi-level DAG live execution...")
@@ -152,8 +150,8 @@ tasks:
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "unknown_dep.yaml")], check=False)
     assert res.returncode == 1, "Expected unknown dep failure"
 
-    # Step 9: Strict Schema validation (unknown top field, unknown task field, escaping cwd, absolute cwd, non-string env)
-    log("Step 9: Testing strict YAML schema validation...")
+    # Step 9: Strict Schema validation (unknown top field, unknown task field, escaping cwd, absolute cwd, non-string env, duplicate keys)
+    log("Step 9: Testing strict YAML schema validation & duplicate-key rejection...")
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "unknown_top_field.yaml")], check=False)
     assert res.returncode == 1, "Expected rejection for unknown top field"
 
@@ -174,6 +172,10 @@ tasks:
     res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "invalid_env_non_string.yaml")], check=False)
     assert res.returncode == 1, "Expected rejection for non-string env values"
     assert "must be a string" in res.stdout or "must be a string" in res.stderr
+
+    # 9d: Duplicate task keys fixture execution
+    res = run_cmd([str(bin_path), "-f", str(repo_root / "tests" / "fixtures" / "duplicate_task_key.yaml")], check=False)
+    assert res.returncode == 1, f"Expected rejection for duplicate task key, got returncode {res.returncode}"
 
     # Step 10: Fail-Fast execution model
     log("Step 10: Testing fail-fast execution and downstream skipping...")

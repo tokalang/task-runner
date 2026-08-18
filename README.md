@@ -7,7 +7,7 @@ An official standalone application deliverable for Toka providing local, determi
 - **Strict Schema Validation**: Supports declarative `task-runner.yaml` with pre-flight schema, unknown field rejection, and global cycle/dependency validation.
 - **Lexical CWD Isolation**: `cwd` is lexically relative to the configuration directory; absolute paths (`/`, `\`) and `..` escaping components are rejected.
 - **Strict Environment Mapping**: `env` requires a strict `string -> string` mapping; non-string values are rejected at parse time.
-- **Topological Determinism**: Kahn's algorithm with stable source-order tie-breaking.
+- **Topological Determinism**: Kahn's algorithm with deterministic lexicographical tie-breaking across parallel ready tasks.
 - **Fail-Fast Semantics**: Immediate halting upon the first failing task; all downstream and remaining unexecuted tasks are marked `SKIPPED`.
 - **Zero Shell Invocation**: The runner never wraps a command in `sh -c`; it forwards the configured program and literal argv directly to the OS process launcher without string expansion or metacharacter interpretation.
 - **Comprehensive CLI**: Inspect tasks (`--list`), plan DAGs (`--plan`), simulate safely (`--dry-run`), or execute targets directly.
@@ -18,7 +18,7 @@ In your Toka project manifest (`package.tk`):
 
 ```toka
 dependencies = (
-    task_runner = "task-runner:0.1.1",
+    task_runner = "task-runner:0.1.2",
 )
 ```
 

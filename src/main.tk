@@ -8,7 +8,7 @@ import src/executor::{execute_plan, ExecutionSummary}
 import src/report::{print_task_list, print_plan, print_summary}
 
 fn print_usage() {
-    println("task-runner 0.1.1 - A local, deterministic DAG task orchestration CLI")
+    println("task-runner 0.1.2 - A local, deterministic DAG task orchestration CLI")
     println("Usage:")
     println("  task-runner [--file <path>] [--plan | --dry-run | --list] [target_task...]")
     println("")
@@ -55,7 +55,7 @@ fn main() -> i32 {
         }
 
         if arg_str == "-v" || arg_str == "--version" {
-            println("task-runner 0.1.1")
+            println("task-runner 0.1.2")
             return 0
         }
 

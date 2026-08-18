@@ -13,7 +13,7 @@ pub const AI_CONTRACT = (
     schema = "toka-application-v1",
     summary = "A local, deterministic DAG task orchestration CLI.",
     capabilities = ("YAML task configuration", "DAG validation and cycle detection", "stable topological ordering", "direct argv execution", "per-task cwd and explicit env", "--list, --plan, and --dry-run modes"),
-    non_goals = ("shell execution", "cron/daemon scheduling", "template interpolation", "remote downloads", "concurrency", "implicit retry", "timeouts"),
+    non_goals = ("implicit shell evaluation", "cron/daemon scheduling", "template interpolation", "remote downloads", "concurrency", "implicit retry", "timeouts"),
     safety = ("arguments and programs are never passed to a shell; always executed as direct argv arrays via std/process::Command"),
     qualification = ("python3 tests/qualify.py")
 )
